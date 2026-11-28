@@ -69,6 +69,7 @@ export default function OrganizerDutyPage() {
   const [loading, setLoading] = useState<boolean>(true);
   const [users, setUsers] = useState<UserDto[]>([]);
   const [seasons, setSeasons] = useState<SeasonDto[]>([]);
+  const [seasonFilter, setSeasonFilter] = useState<number | 'all'>('all');
   const [loadingEditData, setLoadingEditData] = useState<boolean>(false);
   const [savingEdit, setSavingEdit] = useState<boolean>(false);
   const [savingSkipId, setSavingSkipId] = useState<number | null>(null);
@@ -93,6 +94,9 @@ export default function OrganizerDutyPage() {
     isManualOverride: false,
   });
 
+  const visibleRows =
+    seasonFilter === 'all' ? rows : rows.filter((row) => row.seasonId === seasonFilter);
+
   const fetchDuties = useCallback(async () => {
     setLoading(true);
     try {
@@ -108,9 +112,28 @@ export default function OrganizerDutyPage() {
     }
   }, [enqueueSnackbar]);
 
-  useEffect(() => {
+  const loadSeasons = useCallback(async () => {
+    const data = await apiSeason.getAll();
+    setSeasons(data);
+    setSeasonFilter((current) =>
+      data.some((season) => season.id === current) ? current : 'all'
+    );
+    return data;
+  }, []);
+
+  const refreshOverview = useCallback(() => {
     void fetchDuties();
-  }, [fetchDuties]);
+    void loadSeasons().catch((error: unknown) => {
+      enqueueSnackbar(
+        error instanceof Error
+          ? error.message
+          : 'Saisonen konnten nicht geladen werden.',
+        { variant: 'error' }
+      );
+    });
+  }, [enqueueSnackbar, fetchDuties, loadSeasons]);
+
+  useEffect(refreshOverview, [refreshOverview]);
 
   const fetchEditData = useCallback(async () => {
     if (users.length > 0 && seasons.length > 0) {
@@ -121,11 +144,10 @@ export default function OrganizerDutyPage() {
     try {
       const [usersData, seasonsData] = await Promise.all([
         apiUsers.getAll(),
-        apiSeason.getAll(),
+        seasons.length > 0 ? seasons : loadSeasons(),
       ]);
 
       setUsers(usersData);
-      setSeasons(seasonsData);
       return { usersData, seasonsData };
     } catch (e) {
       enqueueSnackbar(
@@ -136,7 +158,7 @@ export default function OrganizerDutyPage() {
     } finally {
       setLoadingEditData(false);
     }
-  }, [enqueueSnackbar, seasons, users]);
+  }, [enqueueSnackbar, loadSeasons, seasons, users]);
 
   const setEditFormValues = (row: OrganizerDutyDto) => {
     setEditValues({
@@ -407,7 +429,7 @@ export default function OrganizerDutyPage() {
               Rotation
             </Button>
             <IconButton
-              onClick={() => void fetchDuties()}
+              onClick={refreshOverview}
               aria-label="Aktualisieren"
               title="Aktualisieren"
             >
@@ -415,6 +437,30 @@ export default function OrganizerDutyPage() {
             </IconButton>
           </Stack>
         </Toolbar>
+
+        <TextField
+          select
+          id="season-filter"
+          label="Saison"
+          size="small"
+          value={seasonFilter}
+          onChange={(event) =>
+            setSeasonFilter(
+              event.target.value === 'all' ? 'all' : Number(event.target.value)
+            )
+          }
+          disabled={loading || seasons.length === 0}
+          sx={{ mb: 2, width: { xs: '100%', sm: 220 } }}
+        >
+          <MenuItem value="all">Alle Saisonen</MenuItem>
+          {[...seasons]
+            .sort((a, b) => b.seasonNumber - a.seasonNumber)
+            .map((season) => (
+              <MenuItem key={season.id} value={season.id}>
+                Saison {season.seasonNumber}
+              </MenuItem>
+            ))}
+        </TextField>
 
         {loading ? (
           <LoadingSkeleton />
@@ -472,7 +518,7 @@ export default function OrganizerDutyPage() {
                 </TableRow>
               </TableHead>
               <TableBody>
-                {rows.map((r) => (
+                {visibleRows.map((r) => (
                   <TableRow key={r.id} hover>
                     <TableCell>
                       {dayjs(r.dutyDate).format('DD.MM.YYYY')}
@@ -529,7 +575,7 @@ export default function OrganizerDutyPage() {
                     </TableCell>
                   </TableRow>
                 ))}
-                {rows.length === 0 && (
+                {visibleRows.length === 0 && (
                   <TableRow>
                     <TableCell
                       colSpan={4}
