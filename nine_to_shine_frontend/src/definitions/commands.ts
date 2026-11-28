@@ -29,6 +29,7 @@ import {
   UpdateOrganizerRotationRequest,
   GenerateOrganizerDutiesRequest,
   GenerateOrganizerDutiesResponse,
+  OrganizerSchedulePreview,
   TripDetailsDto,
   TripSummaryDto,
   BalanceOverviewDto,
@@ -243,11 +244,29 @@ export const apiOrganizerDuty = {
   async generate(
     payload: GenerateOrganizerDutiesRequest
   ): Promise<GenerateOrganizerDutiesResponse> {
-    const { data } = await api.post<GenerateOrganizerDutiesResponse>(
-      '/OrganizerDuty/generate',
-      payload
-    );
-    return data;
+    try {
+      const { data } = await api.post<GenerateOrganizerDutiesResponse>(
+        '/OrganizerDuty/generate',
+        payload
+      );
+      return data;
+    } catch (error) {
+      throw toApiRequestError(error);
+    }
+  },
+
+  async previewSchedule(
+    payload: Omit<GenerateOrganizerDutiesRequest, 'draftVersion'>
+  ): Promise<OrganizerSchedulePreview> {
+    try {
+      const { data } = await api.post<OrganizerSchedulePreview>(
+        '/OrganizerDuty/generate/preview',
+        payload
+      );
+      return data;
+    } catch (error) {
+      throw toApiRequestError(error);
+    }
   },
 
   async update(

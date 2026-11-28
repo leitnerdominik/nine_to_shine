@@ -99,6 +99,32 @@ export interface GenerateOrganizerDutiesRequest {
   seasonId: number;
   startMonth: string;
   monthCount: number;
+  skippedMonths?: string[];
+  overrides?: OrganizerAssignmentOverride[];
+  draftVersion?: string;
+}
+
+export interface OrganizerAssignmentOverride {
+  month: string;
+  userId: number;
+}
+
+export interface OrganizerScheduleMonth {
+  month: string;
+  existingDuties: OrganizerDutyDto[];
+  proposed: { userId: number; userDisplayName: string; isSkipped: boolean } | null;
+}
+
+export interface OrganizerSchedulePreview {
+  version: string;
+  assignmentSource: 'rotation' | 'activeMembers' | 'none';
+  months: OrganizerScheduleMonth[];
+  assignmentChanges: {
+    id: number;
+    dutyDate: string;
+    previousOrganizer: string;
+    projectedOrganizer: string;
+  }[];
 }
 
 export interface GenerateOrganizerDutiesResponse {

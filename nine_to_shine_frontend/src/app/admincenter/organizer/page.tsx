@@ -636,13 +636,13 @@ export default function OrganizerDutyPage() {
                 <TextField
                   select
                   label="Organisator"
-                  value={editValues.userId}
+                  value={editValues.isManualOverride ? editValues.userId : 'rotation'}
                   onChange={(e) => {
-                    const userId = Number(e.target.value);
+                    const automatic = e.target.value === 'rotation';
                     setEditValues((current) => ({
                       ...current,
-                      userId,
-                      isManualOverride: userId > 0,
+                      userId: automatic ? 0 : Number(e.target.value),
+                      isManualOverride: !automatic,
                     }));
                   }}
                   disabled={loadingEditData || savingEdit}
@@ -653,11 +653,10 @@ export default function OrganizerDutyPage() {
                       : 'Die Auswahl ueberschreibt die Rotation fuer diesen Monat.'
                   }
                 >
-                  <MenuItem value={0}>
-                    {editValues.isSkipped && editValues.isManualOverride
-                      ? 'Manuelle Zuweisung beibehalten'
-                      : 'Aus Rotation berechnen'}
-                  </MenuItem>
+                  <MenuItem value="rotation">Aus Rotation berechnen</MenuItem>
+                  {selected?.isSkipped && selected.isManualOverride && (
+                    <MenuItem value={0}>Manuelle Zuweisung beibehalten</MenuItem>
+                  )}
                   {users.map((u) => (
                     <MenuItem key={u.id} value={u.id}>
                       {u.displayName}
@@ -670,14 +669,7 @@ export default function OrganizerDutyPage() {
                   value={editValues.isSkipped ? 'skipped' : 'active'}
                   onChange={(e) => {
                     const isSkipped = e.target.value === 'skipped';
-                    setEditValues((current) => ({
-                      ...current,
-                      isSkipped,
-                      isManualOverride:
-                        !isSkipped && current.userId === 0
-                          ? false
-                          : current.isManualOverride,
-                    }));
+                    setEditValues((current) => ({ ...current, isSkipped }));
                   }}
                   disabled={savingEdit}
                   fullWidth
