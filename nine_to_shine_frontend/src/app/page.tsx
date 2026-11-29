@@ -10,12 +10,14 @@ import {
   apiRanking,
   apiOrganizerDuty,
   apiSeason,
+  apiSeasonEvent,
   apiFinance,
 } from '@/definitions/commands';
 import type {
   GameDuesStatusDto,
   TopRankedDto,
   OrganizerDutyDto,
+  SeasonEventDto,
 } from '@/definitions/types';
 import { useSnackbar } from 'notistack';
 import DashboardSkeleton from '@/components/dashboard/DashboardSkeleton';
@@ -34,6 +36,7 @@ export default function DashboardPage() {
 
   const [topPlayer, setTopPlayer] = useState<TopRankedDto | null>(null);
   const [duties, setDuties] = useState<OrganizerDutyDto[] | null>(null);
+  const [events, setEvents] = useState<SeasonEventDto[] | null>(null);
   const [currentSeasonId, setCurrentSeasonId] = useState<number | null>(null);
   const [currentSeasonNumber, setCurrentSeasonNumber] = useState<number | null>(
     null
@@ -46,40 +49,50 @@ export default function DashboardPage() {
   const { enqueueSnackbar } = useSnackbar();
 
   useEffect(() => {
+    let active = true;
+
     (async () => {
       try {
         const seasons = await apiSeason.getAll();
+        if (!active) return;
+
         const currentSeason = [...seasons].sort(
           (a, b) => b.seasonNumber - a.seasonNumber
         )[0];
         setCurrentSeasonId(currentSeason?.id ?? null);
-        setCurrentSeasonNumber(currentSeason?.seasonNumber || null);
+        setCurrentSeasonNumber(currentSeason?.seasonNumber ?? null);
 
-        const [topData, dutyData, duesData] = await Promise.all([
+        const [topResult, dutiesResult, duesResult, eventsResult] = await Promise.allSettled([
           apiRanking.getTopRanked(currentSeason?.id),
-          apiOrganizerDuty.getAll(),
+          currentSeason ? apiOrganizerDuty.getAll() : Promise.resolve([] as OrganizerDutyDto[]),
           currentSeason
             ? apiFinance.getDuesStatus(currentSeason.id)
             : Promise.resolve([] as GameDuesStatusDto[]),
+          currentSeason ? apiSeasonEvent.getAll(currentSeason.id) : Promise.resolve([] as SeasonEventDto[]),
         ]);
+        if (!active) return;
 
-        setTopPlayer(topData);
-        setDuties(dutyData);
-        setOpenDuesCount(
-          duesData.reduce(
-            (total, game) => total + game.unpaidMembers.length,
-            0
-          )
-        );
-        setOpenDuesGameCount(
-          duesData.filter((game) => game.unpaidMembers.length > 0).length
-        );
+        if (topResult.status === 'fulfilled') setTopPlayer(topResult.value);
+        if (dutiesResult.status === 'fulfilled') setDuties(dutiesResult.value);
+        if (eventsResult.status === 'fulfilled') setEvents(eventsResult.value);
+        if (duesResult.status === 'fulfilled') {
+          const unpaidGames = duesResult.value.filter((game) => game.unpaidMembers.length > 0);
+          setOpenDuesCount(unpaidGames.reduce((total, game) => total + game.unpaidMembers.length, 0));
+          setOpenDuesGameCount(unpaidGames.length);
+        }
+        if (topResult.status === 'rejected' || duesResult.status === 'rejected') {
+          enqueueSnackbar('Fehler beim Laden des Dashboards', { variant: 'error' });
+        }
       } catch {
-        enqueueSnackbar('Fehler beim Laden des Dashboards', { variant: 'error' });
+        if (active) enqueueSnackbar('Fehler beim Laden des Dashboards', { variant: 'error' });
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     })();
+
+    return () => {
+      active = false;
+    };
   }, [enqueueSnackbar]);
 
   if (loading) {
@@ -103,7 +116,7 @@ export default function DashboardPage() {
           color="text.secondary"
           sx={{ display: 'block', mb: { xs: 1.5, sm: 2 } }}
         >
-          {currentSeasonNumber
+          {currentSeasonNumber !== null
             ? `Saison ${currentSeasonNumber} · ${dayjs().year()}`
             : 'Saison –'}
         </Typography>
@@ -155,8 +168,8 @@ export default function DashboardPage() {
         <Box sx={{ mt: { xs: 1.5, sm: 2, md: 2.5 } }}>
           <DashboardTimeline
             duties={duties}
+            events={events}
             seasonId={currentSeasonId}
-            year={dayjs().year()}
             href={routes.organizeduties}
           />
         </Box>

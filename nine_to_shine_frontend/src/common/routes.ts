@@ -11,6 +11,7 @@ export const routes = {
   constitution: `/info/verfassung`,
   admincenter: `/admincenter`,
   adminGames: `/admincenter/game`,
+  adminEvents: `/admincenter/events`,
   organizeduties: `/organizer-duties`,
   finances: `/finance`,
   financesGames: `/finance/games`,

@@ -10,6 +10,7 @@ namespace NineToShineApi.Data
 
         public DbSet<User> Users => Set<User>();
         public DbSet<Season> Season => Set<Season>();
+        public DbSet<SeasonEvent> SeasonEvents => Set<SeasonEvent>();
         public DbSet<Game> Game => Set<Game>();
         public DbSet<Ranking> Rankings => Set<Ranking>();
         public DbSet<Finance> Finance => Set<Finance>();
@@ -42,6 +43,23 @@ namespace NineToShineApi.Data
                 e.Property(x => x.Id).HasColumnName("id").ValueGeneratedOnAdd();
                 e.Property(x => x.SeasonNumber).HasColumnName("season_number").IsRequired();
                 e.HasIndex(x => x.SeasonNumber).IsUnique();
+            });
+
+            mb.Entity<SeasonEvent>(e =>
+            {
+                e.ToTable("season_events");
+                e.HasKey(x => x.Id);
+                e.Property(x => x.Id).HasColumnName("id").ValueGeneratedOnAdd();
+                e.Property(x => x.SeasonId).HasColumnName("season_id").IsRequired();
+                e.Property(x => x.Title).HasColumnName("title").HasMaxLength(200).IsRequired();
+                e.Property(x => x.Date).HasColumnName("date").HasColumnType("date").IsRequired();
+
+                e.HasOne<Season>()
+                    .WithMany()
+                    .HasForeignKey(x => x.SeasonId)
+                    .OnDelete(DeleteBehavior.Restrict);
+
+                e.HasIndex(x => new { x.SeasonId, x.Date });
             });
 
             // game

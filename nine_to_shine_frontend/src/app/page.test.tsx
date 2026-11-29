@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   getSeasons: vi.fn(),
   getTopRanked: vi.fn(),
   getDuties: vi.fn(),
+  getEvents: vi.fn(),
   getDuesStatus: vi.fn(),
 }));
 
@@ -15,6 +16,7 @@ vi.mock('@/definitions/commands', () => ({
   apiSeason: { getAll: mocks.getSeasons },
   apiRanking: { getTopRanked: mocks.getTopRanked },
   apiOrganizerDuty: { getAll: mocks.getDuties },
+  apiSeasonEvent: { getAll: mocks.getEvents },
   apiFinance: { getDuesStatus: mocks.getDuesStatus },
 }));
 
@@ -34,12 +36,31 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+
+function duty(id: number, month: string, name: string, seasonId = 9, isSkipped = false) {
+  return {
+    id,
+    dutyDate: `${month}-01T00:00:00.000Z`,
+    userId: id,
+    userDisplayName: name,
+    seasonId,
+    seasonDisplayNumber: seasonId,
+    isSkipped,
+    isManualOverride: false,
+  };
+}
+
+function event(id: number, date: string, title: string, seasonId = 9) {
+  return { id, seasonId, date, title };
+}
+
 describe('DashboardPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mocks.getSeasons.mockResolvedValue([{ id: 5, seasonNumber: 7 }]);
     mocks.getTopRanked.mockResolvedValue(null);
     mocks.getDuties.mockResolvedValue([]);
+    mocks.getEvents.mockResolvedValue([]);
     mocks.getDuesStatus.mockResolvedValue([]);
   });
 
@@ -73,27 +94,37 @@ describe('DashboardPage', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows unavailable months when the duty request fails', async () => {
+  it('shows events and other dashboard data when duties fail', async () => {
     mocks.getDuties.mockRejectedValueOnce(new Error('Request failed'));
+    mocks.getEvents.mockResolvedValue([event(1, '2027-07-05', 'Sommerfest', 5)]);
 
     renderWithProviders(<DashboardPage />);
 
-    expect(
-      await screen.findByText('Fehler beim Laden des Dashboards')
-    ).toBeInTheDocument();
-    await waitFor(() =>
-      expect(
-        screen.queryByRole('status', { name: 'Dashboard wird geladen' })
-      ).not.toBeInTheDocument()
-    );
-    expect(screen.getByText('Noch keine Punkte')).toBeInTheDocument();
-    expect(screen.getByText('Status konnte nicht geladen werden')).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('listitem', { name: `Januar ${new Date().getFullYear()}` })).getByText(
-        'Nicht verfügbar'
-      )
-    ).toBeInTheDocument();
-    expect(screen.getByText('Big Meeting')).toBeInTheDocument();
+    expect(await screen.findByText('Die Saisonübersicht ist unvollständig.')).toBeInTheDocument();
+    expect(within(screen.getByRole('listitem', { name: 'Juli 2027' })).getByText('Sommerfest')).toBeInTheDocument();
+    expect(screen.getByText('Alles bezahlt')).toBeInTheDocument();
+    expect(screen.queryByText('Keine Einträge für diese Saison.')).not.toBeInTheDocument();
+  });
+
+  it('shows duties when events fail', async () => {
+    mocks.getDuties.mockResolvedValue([duty(1, '2027-05', 'Anna Maria', 5)]);
+    mocks.getEvents.mockRejectedValueOnce(new Error('Request failed'));
+
+    renderWithProviders(<DashboardPage />);
+
+    expect(await screen.findByText('Die Saisonübersicht ist unvollständig.')).toBeInTheDocument();
+    expect(within(screen.getByRole('listitem', { name: 'Mai 2027' })).getByText('Anna Maria')).toBeInTheDocument();
+  });
+
+  it('distinguishes an unavailable timeline from an empty season', async () => {
+    mocks.getDuties.mockRejectedValueOnce(new Error('Request failed'));
+    mocks.getEvents.mockRejectedValueOnce(new Error('Request failed'));
+
+    renderWithProviders(<DashboardPage />);
+
+    expect(await screen.findByText('Die Saisonübersicht konnte nicht geladen werden.')).toBeInTheDocument();
+    expect(screen.queryByText('Keine Einträge für diese Saison.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Monate der Übersicht' })).not.toBeInTheDocument();
   });
 
   it('keeps the successful empty state when no season exists', async () => {
@@ -101,140 +132,117 @@ describe('DashboardPage', () => {
 
     renderWithProviders(<DashboardPage />);
 
-    expect(
-      await screen.findByRole('heading', { level: 1, name: 'Saison –' })
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { level: 1, name: 'Saison –' })).toBeInTheDocument();
     expect(mocks.getTopRanked).toHaveBeenCalledWith(undefined);
-    expect(mocks.getDuties).toHaveBeenCalledTimes(1);
+    expect(mocks.getDuties).not.toHaveBeenCalled();
+    expect(mocks.getEvents).not.toHaveBeenCalled();
     expect(mocks.getDuesStatus).not.toHaveBeenCalled();
     expect(screen.getByText('Noch keine Punkte')).toBeInTheDocument();
     expect(screen.getByText('Alles bezahlt')).toBeInTheDocument();
-    expect(screen.getByText('Keine offenen Spielbeiträge')).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('listitem', { name: `Januar ${new Date().getFullYear()}` })).getByText(
-        'Offen'
-      )
-    ).toBeInTheDocument();
-    expect(screen.getByText('Frei')).toBeInTheDocument();
+    expect(screen.getByText('Keine Einträge für diese Saison.')).toBeInTheDocument();
   });
 
-  it('uses the highest season and current year for organizer names', async () => {
-    const year = new Date().getFullYear();
+  it('shows the highest season from its May duty through a January event', async () => {
     mocks.getSeasons.mockResolvedValue([
       { id: 3, seasonNumber: 3 },
       { id: 9, seasonNumber: 9 },
-      { id: 7, seasonNumber: 7 },
+      { id: 17, seasonNumber: 7 },
     ]);
     mocks.getTopRanked.mockResolvedValue({
       userId: 12,
       userDisplayName: 'Dominik Leitner',
       totalPoints: 128,
     });
-    const duty = (
-      id: number,
-      month: string,
-      userDisplayName: string,
-      seasonId = 9,
-      isSkipped = false
-    ) => ({
-      id,
-      dutyDate: `${month}-01T00:00:00.000Z`,
-      userId: id,
-      userDisplayName,
-      seasonId,
-      seasonDisplayNumber: seasonId,
-      isSkipped,
-      isManualOverride: false,
-    });
     mocks.getDuties.mockResolvedValue([
-      duty(1, `${year}-01`, 'Anna Maria'),
-      duty(2, `${year}-01`, 'Florian'),
-      duty(3, `${year}-02`, 'Skipped Member', 9, true),
-      duty(4, `${year}-03`, 'Other Season', 3),
-      duty(5, `${year - 1}-04`, 'Other Year'),
-      duty(9, `${year}-06`, 'Skipped Organizer', 9, true),
-      duty(10, `${year}-06`, 'Remaining Organizer'),
-      duty(6, `${year}-10`, 'October Organizer'),
-      duty(7, `${year}-11`, 'November Organizer'),
-      duty(8, `${year}-12`, 'December Organizer'),
+      duty(1, '2026-05', 'Anna Maria'),
+      duty(2, '2026-05', ' Florian '),
+      duty(3, '2026-07', 'Skipped Member', 9, true),
+      duty(4, '2026-03', 'Other Season', 3),
+      duty(5, '2026-07', 'Remaining Organizer'),
+      duty(6, '2026-08', 'Skipped Alone', 9, true),
+    ]);
+    mocks.getEvents.mockResolvedValue([
+      event(3, '2026-07-21', 'Sommerfest'),
+      event(2, '2026-07-21', 'Picknick'),
+      event(1, '2026-07-10', 'Ausflug'),
+      event(4, '2027-01-02', 'Big Meeting'),
+      event(5, '2027-03-15', 'Other Event', 17),
     ]);
 
     renderWithProviders(<DashboardPage />);
 
-    expect(
-      await screen.findByRole('heading', {
-        level: 1,
-        name: `Saison 9 · ${new Date().getFullYear()}`,
-      })
-    ).toBeInTheDocument();
-    await waitFor(() => {
-      expect(mocks.getTopRanked).toHaveBeenCalledWith(9);
-      expect(mocks.getDuesStatus).toHaveBeenCalledWith(9);
-      expect(mocks.getDuties).toHaveBeenCalledTimes(1);
-    });
+    const list = await screen.findByRole('list', { name: 'Monate der Übersicht' });
+    expect(mocks.getTopRanked).toHaveBeenCalledWith(9);
+    expect(mocks.getDuesStatus).toHaveBeenCalledWith(9);
+    expect(mocks.getEvents).toHaveBeenCalledWith(9);
+    expect(screen.getByText('Dominik Leitner').closest('a')).toHaveAttribute('href', '/rankings');
+    expect(screen.getByRole('link', { name: 'Kalender' })).toHaveAttribute('href', '/organizer-duties');
 
-    expect(screen.getByText('Dominik Leitner').closest('a')).toHaveAttribute(
-      'href',
-      '/rankings'
-    );
-    expect(screen.getByText('128 Punkte')).toBeInTheDocument();
-    const january = screen.getByRole('listitem', { name: `Januar ${year}` });
-    expect(within(january).getByText('Anna Maria, Florian')).toBeInTheDocument();
-    expect(within(january).getByText('AM')).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('listitem', { name: `Februar ${year}` })).getByText(
-        'Entfällt'
-      )
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('listitem', { name: `März ${year}` })).getByText(
-        'Offen'
-      )
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('listitem', { name: `April ${year}` })).getByText(
-        'Offen'
-      )
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('listitem', { name: `Juni ${year}` })).getByText(
-        'Remaining Organizer'
-      )
-    ).toBeInTheDocument();
-    expect(screen.getByText('Big Meeting')).toBeInTheDocument();
-    expect(screen.getByText('N2S+1')).toBeInTheDocument();
-    expect(screen.getByText('Frei')).toBeInTheDocument();
-    expect(screen.queryByText('October Organizer')).not.toBeInTheDocument();
-    expect(screen.queryByText('November Organizer')).not.toBeInTheDocument();
-    expect(screen.queryByText('December Organizer')).not.toBeInTheDocument();
-    const timelineLink = screen.getByRole('link', {
-      name: `Wer organisiert wann? ${year} öffnen`,
-    });
-    expect(timelineLink).toHaveAttribute('href', '/organizer-duties');
-    expect(timelineLink).toContainElement(january);
-    expect(screen.getByRole('heading', { level: 2, name: 'Wer organisiert wann?' })).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Organisieren' })).not.toBeInTheDocument();
-    expect(screen.getAllByRole('listitem')).toHaveLength(12);
+    const months = within(list).getAllByRole('listitem');
+    expect(months).toHaveLength(9);
+    expect(months[0]).toHaveAccessibleName('Mai 2026');
+    expect(within(months[0]).getByText('Anna Maria, Florian')).toBeInTheDocument();
+    expect(within(months[0]).getByText('AM')).toBeInTheDocument();
+    expect(within(months[1]).getByText('Frei')).toBeInTheDocument();
+
+    const july = within(screen.getByRole('listitem', { name: 'Juli 2026' }));
+    expect(july.getByText('Remaining Organizer')).toBeInTheDocument();
+    expect(july.queryByText('Frei')).not.toBeInTheDocument();
+    expect(july.queryByText('Skipped Member')).not.toBeInTheDocument();
+    expect(within(list).queryByText('Entfällt')).not.toBeInTheDocument();
+    expect(july.getAllByText(/Ausflug|Picknick|Sommerfest/).map((item) => item.textContent))
+      .toEqual(['10.07. Ausflug', '21.07. Picknick', '21.07. Sommerfest']);
+
+    expect(within(screen.getByRole('listitem', { name: 'August 2026' })).getByText('Frei')).toBeInTheDocument();
+    expect(months.at(-1)).toHaveAccessibleName('Januar 2027');
+    expect(within(months[8]).getByText('Big Meeting')).toBeInTheDocument();
+    expect(screen.queryByText('N2S+1')).not.toBeInTheDocument();
   });
 
-  it('shows unassigned months without implying a duty loading failure', async () => {
-    const year = new Date().getFullYear();
+  it('includes a skipped-only boundary and can display an event-only season', async () => {
+    mocks.getDuties.mockResolvedValue([duty(1, '2027-05', 'Anna', 5, true)]);
+
+    const first = renderWithProviders(<DashboardPage />);
+    const may = await screen.findByRole('listitem', { name: 'Mai 2027' });
+    expect(within(may).getByText('Frei')).toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+
+    first.unmount();
+    mocks.getDuties.mockResolvedValue([]);
+    mocks.getEvents.mockResolvedValue([event(1, '2027-07-05', 'Sommerfest', 5)]);
+
+    renderWithProviders(<DashboardPage />);
+    const july = await screen.findByRole('listitem', { name: 'Juli 2027' });
+    expect(within(july).getByText('Sommerfest')).toBeInTheDocument();
+    expect(within(july).queryByText('Frei')).not.toBeInTheDocument();
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  });
+
+  it('marks the current calendar month and year within the timeline range', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 6, 15, 12));
+    mocks.getEvents.mockResolvedValue([
+      event(1, '2026-06-01', 'Sommerfest', 5),
+      event(2, '2027-07-01', 'Ausflug', 5),
+    ]);
+
+    try {
+      renderWithProviders(<DashboardPage />);
+
+      const currentMonth = await screen.findByRole('listitem', { name: 'Juli 2026' });
+      expect(currentMonth).toHaveAttribute('aria-current', 'date');
+      expect(within(currentMonth).getByText('Frei')).toBeInTheDocument();
+      expect(screen.getByRole('listitem', { name: 'Juli 2027' })).not.toHaveAttribute('aria-current');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shows an empty state when a season has neither duties nor events', async () => {
     renderWithProviders(<DashboardPage />);
 
-    await screen.findByRole('heading', {
-      level: 1,
-      name: `Saison 7 · ${year}`,
-    });
-    expect(
-      within(screen.getByRole('listitem', { name: `September ${year}` })).getByText(
-        'Offen'
-      )
-    ).toBeInTheDocument();
-    expect(
-      within(screen.getByRole('listitem', { name: `Dezember ${year}` })).getByText(
-        'Frei'
-      )
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Keine Einträge für diese Saison.')).toBeInTheDocument();
+    expect(screen.queryByRole('list', { name: 'Monate der Übersicht' })).not.toBeInTheDocument();
   });
 
   it('shows the current-season open count and links to the overview', async () => {

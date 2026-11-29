@@ -21,6 +21,16 @@ export type CreateSeasonRequest = {
   seasonNumber: number;
 };
 
+export type SaveSeasonEventRequest = {
+  title: string;
+  date: string; // YYYY-MM-DD
+};
+
+export type SeasonEventDto = SaveSeasonEventRequest & {
+  id: number;
+  seasonId: number;
+};
+
 export type GameDto = {
   id: number;
   seasonId: number;
