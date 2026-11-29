@@ -51,8 +51,14 @@ describe('AdminEventsPage', () => {
     await user.click(dialog.getByRole('button', { name: 'Speichern' }));
     expect(await dialog.findByText('Bitte einen Titel eingeben.')).toBeInTheDocument();
     expect(mocks.create).not.toHaveBeenCalled();
-    await user.type(dialog.getByLabelText(/^Titel/), '  Sommerfest  ');
+    const title = dialog.getByLabelText(/^Titel/);
     fireEvent.change(dialog.getByLabelText(/^Datum/), { target: { value: '2027-07-21' } });
+    fireEvent.change(title, { target: { value: 'Sommer\0fest' } });
+    await user.click(dialog.getByRole('button', { name: 'Speichern' }));
+    expect(await dialog.findByText('Der Titel darf kein Nullzeichen enthalten.')).toBeInTheDocument();
+    expect(mocks.create).not.toHaveBeenCalled();
+    await user.clear(title);
+    await user.type(title, '  Sommerfest  ');
     await user.click(dialog.getByRole('button', { name: 'Speichern' }));
     expect(await screen.findByRole('cell', { name: 'Sommerfest' })).toBeInTheDocument();
     expect(mocks.create).toHaveBeenCalledWith(2, { title: 'Sommerfest', date: '2027-07-21' });

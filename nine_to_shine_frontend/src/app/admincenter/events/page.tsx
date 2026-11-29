@@ -33,7 +33,8 @@ import { apiSeason, apiSeasonEvent } from '@/definitions/commands';
 import type { SaveSeasonEventRequest, SeasonDto, SeasonEventDto } from '@/definitions/types';
 
 const eventSchema = z.object({
-  title: z.string().trim().min(1, 'Bitte einen Titel eingeben.').max(200, 'Maximal 200 Zeichen.'),
+  title: z.string().trim().min(1, 'Bitte einen Titel eingeben.').max(200, 'Maximal 200 Zeichen.')
+    .refine((title) => !title.includes('\0'), 'Der Titel darf kein Nullzeichen enthalten.'),
   date: z.iso.date({ error: 'Bitte ein gültiges Datum eingeben.' })
     .refine((date) => !date.startsWith('0000-'), 'Bitte ein gültiges Datum eingeben.'),
 });

@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
@@ -106,6 +107,31 @@ public sealed class SeasonEventsControllerTests(PostgresFixture postgres) : Inte
         (await Client.PostAsJsonAsync(path, new { title = title + "a", date = "2027-02-01" }))
             .StatusCode.Should().Be(HttpStatusCode.BadRequest);
         (await Client.PostAsJsonAsync(path, new { title })).StatusCode.Should().Be(HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task A_null_character_in_a_title_returns_a_validation_error_without_saving()
+    {
+        var season = TestSeason();
+        await SeedAsync(season);
+        var path = EventsPath(season.Id);
+        var invalid = new { title = "Sommer\0fest", date = "2027-07-01" };
+
+        var invalidCreate = await Client.PostAsJsonAsync(path, invalid);
+        invalidCreate.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var createProblem = await invalidCreate.Content.ReadFromJsonAsync<ValidationProblemDetails>();
+        createProblem!.Errors.Should().ContainKey(nameof(SaveSeasonEventRequest.Title));
+
+        var created = await Client.PostAsJsonAsync(path, new { title = "Sommerfest", date = "2027-06-21" });
+        created.StatusCode.Should().Be(HttpStatusCode.Created);
+        var invalidUpdate = await Client.PutAsJsonAsync(created.Headers.Location!, invalid);
+        invalidUpdate.StatusCode.Should().Be(HttpStatusCode.BadRequest);
+        var updateProblem = await invalidUpdate.Content.ReadFromJsonAsync<ValidationProblemDetails>();
+        updateProblem!.Errors.Should().ContainKey(nameof(SaveSeasonEventRequest.Title));
+
+        var events = await Client.GetFromJsonAsync<SeasonEventDto[]>(path);
+        events.Should().ContainSingle().Which.Should().Match<SeasonEventDto>(
+            item => item.Title == "Sommerfest" && item.Date == new DateOnly(2027, 6, 21));
     }
 
     [Fact]

@@ -1,8 +1,8 @@
-import { useId } from 'react';
+import { useId, useState } from 'react';
 import NextLink from 'next/link';
 import CalendarMonthRoundedIcon from '@mui/icons-material/CalendarMonthRounded';
 import RemoveRoundedIcon from '@mui/icons-material/RemoveRounded';
-import { Alert, Avatar, Box, Card, CardContent, Link, Stack, Typography } from '@mui/material';
+import { Alert, Avatar, Box, Button, Card, CardContent, Link, Stack, Typography } from '@mui/material';
 import { alpha } from '@mui/material/styles';
 import type { OrganizerDutyDto, SeasonEventDto } from '@/definitions/types';
 
@@ -11,12 +11,18 @@ type DashboardTimelineProps = {
   events: SeasonEventDto[] | null;
   seasonId: number | null;
   href: string;
+  today: Date;
 };
 
 type MonthEntries = {
   duties: OrganizerDutyDto[];
   events: SeasonEventDto[];
 };
+
+type TimelineSlot = { start: number; end: number };
+
+const slotsPerPage = 24;
+const individualGapLimit = 12;
 
 const monthNames = [
   'Januar', 'Februar', 'März', 'April', 'Mai', 'Juni',
@@ -54,20 +60,52 @@ function groupByMonth({ duties, events, seasonId }: DashboardTimelineProps) {
   return months;
 }
 
+function getTimelineSlots(populatedMonths: number[], currentMonth: number) {
+  const slots: TimelineSlot[] = [];
+  const addSlot = (start: number, end = start) => slots.push({ start, end });
+
+  for (const month of populatedMonths) {
+    const previous = slots.at(-1);
+    if (previous) {
+      const gapStart = previous.end + 1;
+      const gapEnd = month - 1;
+      if (month - gapStart <= individualGapLimit) {
+        for (let empty = gapStart; empty < month; empty++) addSlot(empty);
+      } else if (currentMonth >= gapStart && currentMonth <= gapEnd) {
+        if (gapStart < currentMonth) addSlot(gapStart, currentMonth - 1);
+        addSlot(currentMonth);
+        if (currentMonth < gapEnd) addSlot(currentMonth + 1, gapEnd);
+      } else {
+        addSlot(gapStart, gapEnd);
+      }
+    }
+    addSlot(month);
+  }
+
+  return slots;
+}
+
+function formatMonthWithYear(monthIndex: number) {
+  const year = String(Math.floor(monthIndex / 12)).padStart(4, '0');
+  return `${monthNames[monthIndex % 12]} ${year}`;
+}
+
 export default function DashboardTimeline(props: DashboardTimelineProps) {
-  const { duties, events, href } = props;
+  const { duties, events, href, today } = props;
   const titleId = useId();
-  const today = new Date();
-  const currentMonthIndex = today.getFullYear() * 12 + today.getMonth();
+  const [pageIndex, setPageIndex] = useState(0);
+  const currentYear = today.getFullYear();
+  const currentMonthIndex = currentYear * 12 + today.getMonth();
   const months = groupByMonth(props);
   const populatedMonths = [...months.keys()].sort((a, b) => a - b);
-  const firstMonth = populatedMonths[0];
-  const lastMonth = populatedMonths.at(-1);
-  const monthCount = lastMonth === undefined ? 0 : lastMonth - firstMonth + 1;
-  const isScrollable = monthCount > 12;
+  const slots = getTimelineSlots(populatedMonths, currentMonthIndex);
+  const pageCount = Math.ceil(slots.length / slotsPerPage);
+  const page = Math.min(pageIndex, Math.max(0, pageCount - 1));
+  const visibleSlots = slots.slice(page * slotsPerPage, (page + 1) * slotsPerPage);
+  const isScrollable = visibleSlots.length > 12;
   const incomplete = (duties === null) !== (events === null);
   const unavailable = duties === null && events === null;
-  const spansYears = lastMonth !== undefined && Math.floor(firstMonth / 12) !== Math.floor(lastMonth / 12);
+  const showYears = populatedMonths.some((month) => Math.floor(month / 12) !== currentYear);
 
   return (
     <Card
@@ -99,14 +137,23 @@ export default function DashboardTimeline(props: DashboardTimelineProps) {
             Die Saisonübersicht konnte nicht geladen werden.
           </Alert>
         )}
-        {monthCount === 0 && !incomplete && !unavailable && (
+        {slots.length === 0 && !incomplete && !unavailable && (
           <Typography color="text.secondary" sx={{ mt: 1.5 }}>
             Keine Einträge für diese Saison.
           </Typography>
         )}
 
-        {monthCount > 0 && (
+        {pageCount > 1 && (
+          <Stack direction="row" alignItems="center" spacing={1} role="group" aria-label="Kalenderseiten" sx={{ mt: 1.5 }}>
+            <Button size="small" disabled={page === 0} onClick={() => setPageIndex(page - 1)}>Zurück</Button>
+            <Typography variant="caption" role="status">Seite {page + 1} von {pageCount}</Typography>
+            <Button size="small" disabled={page === pageCount - 1} onClick={() => setPageIndex(page + 1)}>Weiter</Button>
+          </Stack>
+        )}
+
+        {visibleSlots.length > 0 && (
           <Box
+            key={page}
             role={isScrollable ? 'region' : undefined}
             aria-label={isScrollable ? 'Saisonübersicht' : undefined}
             tabIndex={isScrollable ? 0 : undefined}
@@ -119,20 +166,20 @@ export default function DashboardTimeline(props: DashboardTimelineProps) {
                 display: 'grid',
                 gridTemplateColumns: {
                   xs: 'minmax(0, 1fr)',
-                  md: `repeat(${monthCount}, minmax(0, 1fr))`,
+                  md: `repeat(${visibleSlots.length}, minmax(0, 1fr))`,
                 },
                 gridTemplateRows: { md: 'minmax(110px, auto) 28px auto' },
-                minWidth: { md: isScrollable ? monthCount * 76 : 0 },
+                minWidth: { md: isScrollable ? visibleSlots.length * 76 : 0 },
                 listStyle: 'none',
                 m: 0,
                 p: 0,
               }}
             >
-              {Array.from({ length: monthCount }, (_, index) => {
-                const monthIndex = firstMonth + index;
-                const year = Math.floor(monthIndex / 12);
+              {visibleSlots.map(({ start: monthIndex, end }, index) => {
                 const calendarMonth = monthIndex % 12;
-                const month = monthNames[calendarMonth];
+                const isRange = end !== monthIndex;
+                const firstLabel = formatMonthWithYear(monthIndex);
+                const fullLabel = isRange ? `${firstLabel} – ${formatMonthWithYear(end)}` : firstLabel;
                 const entries = months.get(monthIndex);
                 const names = [...new Set(
                   (entries?.duties ?? [])
@@ -145,14 +192,14 @@ export default function DashboardTimeline(props: DashboardTimelineProps) {
                 );
                 const isFree = names.length === 0 && monthEvents.length === 0 && !incomplete;
                 const isFirst = index === 0;
-                const isLast = index === monthCount - 1;
+                const isLast = index === visibleSlots.length - 1;
                 const isCurrentMonth = monthIndex === currentMonthIndex;
 
                 return (
                   <Box
                     component="li"
                     key={monthIndex}
-                    aria-label={`${month} ${year}`}
+                    aria-label={fullLabel}
                     aria-current={isCurrentMonth ? 'date' : undefined}
                     sx={{
                       display: 'grid',
@@ -227,7 +274,7 @@ export default function DashboardTimeline(props: DashboardTimelineProps) {
                         position: 'relative',
                         display: 'grid',
                         placeItems: 'center',
-                        ...(monthCount > 1 && {
+                        ...(visibleSlots.length > 1 && {
                           '&::before': {
                             content: '""',
                             position: 'absolute',
@@ -269,7 +316,7 @@ export default function DashboardTimeline(props: DashboardTimelineProps) {
                         overflowWrap: 'anywhere',
                       }}
                     >
-                      {month}{spansYears && ` ${year}`}
+                      {isRange || showYears ? fullLabel : monthNames[calendarMonth]}
                     </Typography>
                   </Box>
                 );

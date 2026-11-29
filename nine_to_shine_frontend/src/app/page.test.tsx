@@ -1,5 +1,6 @@
 import React from 'react';
 import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderWithProviders } from '@/test/test-utils';
 import DashboardPage from './page';
@@ -233,6 +234,74 @@ describe('DashboardPage', () => {
       expect(currentMonth).toHaveAttribute('aria-current', 'date');
       expect(within(currentMonth).getByText('Frei')).toBeInTheDocument();
       expect(screen.getByRole('listitem', { name: 'Juli 2027' })).not.toHaveAttribute('aria-current');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('compresses a multi-century gap and keeps the current month and both events visible', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 6, 15, 12));
+    mocks.getEvents.mockResolvedValue([
+      event(1, '0026-01-01', 'Früher Termin', 5),
+      event(2, '2026-11-01', 'Herbsttreffen', 5),
+    ]);
+
+    try {
+      renderWithProviders(<DashboardPage />);
+
+      const list = within(await screen.findByRole('list', { name: 'Monate der Übersicht' }));
+      const months = list.getAllByRole('listitem');
+      expect(months.map((month) => month.getAttribute('aria-label'))).toEqual([
+        'Januar 0026', 'Februar 0026 – Juni 2026', 'Juli 2026', 'August 2026 – Oktober 2026', 'November 2026',
+      ]);
+      expect(list.getByText('Früher Termin')).toBeInTheDocument();
+      expect(list.getByText('Herbsttreffen')).toBeInTheDocument();
+      expect(months[2]).toHaveAttribute('aria-current', 'date');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('limits each page to 24 slots and lets members reach later recorded months', async () => {
+    const user = userEvent.setup();
+    mocks.getEvents.mockResolvedValue(Array.from({ length: 49 }, (_, index) =>
+      event(index + 1, new Date(Date.UTC(2026, index, 1)).toISOString().slice(0, 10), `Termin ${index + 1}`, 5)
+    ));
+
+    renderWithProviders(<DashboardPage />);
+
+    const controls = within(await screen.findByRole('group', { name: 'Kalenderseiten' }));
+    const months = () => within(screen.getByRole('list', { name: 'Monate der Übersicht' })).getAllByRole('listitem');
+    expect(controls.getByRole('status')).toHaveTextContent('Seite 1 von 3');
+    expect(controls.getByRole('button', { name: 'Zurück' })).toBeDisabled();
+    expect(months()).toHaveLength(24);
+    expect(months()[0]).toHaveAccessibleName('Januar 2026');
+
+    await user.click(controls.getByRole('button', { name: 'Weiter' }));
+    expect(months()).toHaveLength(24);
+    expect(months()[0]).toHaveAccessibleName('Januar 2028');
+
+    await user.click(controls.getByRole('button', { name: 'Weiter' }));
+    expect(months()).toHaveLength(1);
+    expect(within(months()[0]).getByText('Termin 49')).toBeInTheDocument();
+    expect(controls.getByRole('button', { name: 'Weiter' })).toBeDisabled();
+
+    await user.click(controls.getByRole('button', { name: 'Zurück' }));
+    expect(months()).toHaveLength(24);
+  });
+
+  it('shows the year in the visible label of a single-year timeline outside the dashboard year', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 6, 15, 12));
+    mocks.getEvents.mockResolvedValue([event(1, '2027-01-01', 'Neujahrstreffen', 5)]);
+
+    try {
+      renderWithProviders(<DashboardPage />);
+
+      expect(await screen.findByRole('heading', { name: 'Saison 7 · 2026' })).toBeInTheDocument();
+      const january = screen.getByRole('listitem', { name: 'Januar 2027' });
+      expect(within(january).getByText('Januar 2027')).toBeVisible();
     } finally {
       vi.useRealTimers();
     }

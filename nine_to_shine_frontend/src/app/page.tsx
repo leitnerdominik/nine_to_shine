@@ -104,6 +104,7 @@ export default function DashboardPage() {
   }
 
   const hasOpenDues = openDuesCount !== null && openDuesCount > 0;
+  const today = dayjs();
   const duesTone: DashboardStatusTone =
     openDuesCount === null ? 'neutral' : hasOpenDues ? 'warning' : 'success';
 
@@ -117,7 +118,7 @@ export default function DashboardPage() {
           sx={{ display: 'block', mb: { xs: 1.5, sm: 2 } }}
         >
           {currentSeasonNumber !== null
-            ? `Saison ${currentSeasonNumber} · ${dayjs().year()}`
+            ? `Saison ${currentSeasonNumber} · ${today.year()}`
             : 'Saison –'}
         </Typography>
 
@@ -171,6 +172,7 @@ export default function DashboardPage() {
             events={events}
             seasonId={currentSeasonId}
             href={routes.organizeduties}
+            today={today.toDate()}
           />
         </Box>
       </Box>

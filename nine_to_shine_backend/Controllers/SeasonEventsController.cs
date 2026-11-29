@@ -95,7 +95,7 @@ public class SeasonEventsController(AppDbContext db) : ControllerBase
 
 public record SeasonEventDto(long Id, long SeasonId, string Title, DateOnly Date);
 
-public sealed class SaveSeasonEventRequest
+public sealed class SaveSeasonEventRequest : IValidatableObject
 {
     private readonly string _title = string.Empty;
 
@@ -107,4 +107,10 @@ public sealed class SaveSeasonEventRequest
     }
 
     public required DateOnly Date { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (Title.Contains('\0'))
+            yield return new ValidationResult("The title must not contain a null character.", [nameof(Title)]);
+    }
 }
