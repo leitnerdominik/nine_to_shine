@@ -95,6 +95,8 @@ namespace NineToShineApi.Controllers
                 dependencies.Add("games");
             if (await _db.OrganizerDuties.AnyAsync(x => x.SeasonId == id, ct))
                 dependencies.Add("organizer duties");
+            if (await _db.SeasonEvents.AnyAsync(x => x.SeasonId == id, ct))
+                dependencies.Add("events");
 
             return dependencies;
         }

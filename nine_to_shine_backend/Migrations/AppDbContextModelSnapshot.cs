@@ -290,6 +290,36 @@ namespace NineToShineApi.Migrations
                     b.ToTable("season", (string)null);
                 });
 
+            modelBuilder.Entity("NineToShineApi.Models.SeasonEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateOnly>("Date")
+                        .HasColumnType("date")
+                        .HasColumnName("date");
+
+                    b.Property<long>("SeasonId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("season_id");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("title");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("SeasonId", "Date");
+
+                    b.ToTable("season_events", (string)null);
+                });
+
             modelBuilder.Entity("NineToShineApi.Models.User", b =>
                 {
                     b.Property<long>("Id")
@@ -457,6 +487,15 @@ namespace NineToShineApi.Migrations
                     b.HasOne("NineToShineApi.Models.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("NineToShineApi.Models.SeasonEvent", b =>
+                {
+                    b.HasOne("NineToShineApi.Models.Season", null)
+                        .WithMany()
+                        .HasForeignKey("SeasonId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
                 });

@@ -20,6 +20,7 @@ import SportsEsportsIcon from '@mui/icons-material/SportsEsports';
 // import GavelIcon from '@mui/icons-material/Gavel';
 import Layout from '@/components/Layout';
 import PageTitle from '@/components/PageTitle';
+import { routes } from '@/common/routes';
 import TextSnippetIcon from '@mui/icons-material/TextSnippet';
 
 type Tile = {
@@ -61,6 +62,13 @@ export default function AdminCenterPage() {
       subtitle: 'Anlegen & Übersicht',
       Icon: TextSnippetIcon,
       color: theme.palette.success.main,
+    },
+    {
+      href: routes.adminEvents,
+      title: 'Termine',
+      subtitle: 'Anlegen & bearbeiten',
+      Icon: CalendarMonthIcon,
+      color: theme.palette.primary.main,
     },
     // {
     //   href: '/under_construction',

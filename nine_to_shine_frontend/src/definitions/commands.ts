@@ -7,6 +7,8 @@ import {
   GameDto,
   RankingDto,
   SeasonDto,
+  SeasonEventDto,
+  SaveSeasonEventRequest,
   UserDto,
   OrganizerDutyDto,
   CreateOrganizerDutyRequest,
@@ -29,6 +31,7 @@ import {
   UpdateOrganizerRotationRequest,
   GenerateOrganizerDutiesRequest,
   GenerateOrganizerDutiesResponse,
+  OrganizerSchedulePreview,
   TripDetailsDto,
   TripSummaryDto,
   BalanceOverviewDto,
@@ -109,6 +112,27 @@ export const apiSeason = {
     } catch (e) {
       throw new Error(toErrorMessage(e));
     }
+  },
+};
+
+export const apiSeasonEvent = {
+  async getAll(seasonId: number): Promise<SeasonEventDto[]> {
+    const { data } = await api.get<SeasonEventDto[]>(`/season/${seasonId}/events`);
+    return data;
+  },
+
+  async create(seasonId: number, body: SaveSeasonEventRequest): Promise<SeasonEventDto> {
+    const { data } = await api.post<SeasonEventDto>(`/season/${seasonId}/events`, body);
+    return data;
+  },
+
+  async update(seasonId: number, id: number, body: SaveSeasonEventRequest): Promise<SeasonEventDto> {
+    const { data } = await api.put<SeasonEventDto>(`/season/${seasonId}/events/${id}`, body);
+    return data;
+  },
+
+  async remove(seasonId: number, id: number): Promise<void> {
+    await api.delete(`/season/${seasonId}/events/${id}`);
   },
 };
 
@@ -243,11 +267,29 @@ export const apiOrganizerDuty = {
   async generate(
     payload: GenerateOrganizerDutiesRequest
   ): Promise<GenerateOrganizerDutiesResponse> {
-    const { data } = await api.post<GenerateOrganizerDutiesResponse>(
-      '/OrganizerDuty/generate',
-      payload
-    );
-    return data;
+    try {
+      const { data } = await api.post<GenerateOrganizerDutiesResponse>(
+        '/OrganizerDuty/generate',
+        payload
+      );
+      return data;
+    } catch (error) {
+      throw toApiRequestError(error);
+    }
+  },
+
+  async previewSchedule(
+    payload: Omit<GenerateOrganizerDutiesRequest, 'draftVersion'>
+  ): Promise<OrganizerSchedulePreview> {
+    try {
+      const { data } = await api.post<OrganizerSchedulePreview>(
+        '/OrganizerDuty/generate/preview',
+        payload
+      );
+      return data;
+    } catch (error) {
+      throw toApiRequestError(error);
+    }
   },
 
   async update(

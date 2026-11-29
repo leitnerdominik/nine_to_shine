@@ -3,14 +3,16 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using NineToShineApi.Data;
 using NineToShineApi.Models;
+using Npgsql;
 using System.ComponentModel.DataAnnotations;
+using System.Data;
 
 namespace NineToShineApi.Controllers
 {
     [ApiController]
     [Route("api/[controller]")]
     [Authorize]
-    public class OrganizerDutyController : ControllerBase
+    public partial class OrganizerDutyController : ControllerBase
     {
         private readonly AppDbContext _db;
         public OrganizerDutyController(AppDbContext db) => _db = db;
@@ -135,8 +137,36 @@ namespace NineToShineApi.Controllers
             if (!ModelState.IsValid)
                 return ValidationProblem(ModelState);
 
-            if (body.MonthCount < 1 || body.MonthCount > 36)
-                return BadRequest(new { error = "month_count must be between 1 and 36." });
+            var targetMonths = GetTargetMonths(body);
+            if (targetMonths is null)
+                return BadRequest(new { error = "Select a valid start month and 1 to 36 months." });
+
+            if (body.DraftVersion is null && (body.SkippedMonths is not null || body.Overrides is not null))
+                return BadRequest(new { error = "A preview is required to save schedule edits." });
+
+            try
+            {
+                await using var transaction = await _db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
+                var result = body.DraftVersion is null
+                    ? await GenerateLegacy(body, targetMonths, ct)
+                    : await ConfirmSchedule(body, targetMonths, ct);
+                await transaction.CommitAsync(ct);
+                return result;
+            }
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.SerializationFailure)
+            {
+                return DraftConflict();
+            }
+            catch (DbUpdateException e) when (e.InnerException is PostgresException
+                { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.ForeignKeyViolation })
+            {
+                return DraftConflict();
+            }
+        }
+
+        private async Task<ActionResult<GenerateOrganizerDutiesResponse>> GenerateLegacy(
+            GenerateOrganizerDutiesRequest body, DateTime[] targetMonths, CancellationToken ct)
+        {
 
             var seasonExists = await _db.Season.AnyAsync(s => s.Id == body.SeasonId, ct);
             if (!seasonExists)
@@ -152,18 +182,14 @@ namespace NineToShineApi.Controllers
             if (rotationUserId is null)
                 return BadRequest(new { error = "No rotation exists for this season." });
 
-            var startMonth = new DateTime(body.StartMonth.Year, body.StartMonth.Month, 1);
-            var targetMonths = Enumerable
-                .Range(0, body.MonthCount)
-                .Select(offset => startMonth.AddMonths(offset))
-                .ToList();
-
-            var endExclusive = targetMonths.Last().AddMonths(1);
+            var startMonth = targetMonths[0];
+            var lastMonth = targetMonths[^1];
+            var endInclusive = lastMonth.AddDays(DateTime.DaysInMonth(lastMonth.Year, lastMonth.Month) - 1);
             var existingDates = await _db.OrganizerDuties
                 .Where(x =>
                     x.SeasonId == body.SeasonId &&
                     x.DutyDate >= startMonth &&
-                    x.DutyDate < endExclusive)
+                    x.DutyDate <= endInclusive)
                 .Select(x => x.DutyDate)
                 .ToListAsync(ct);
 
@@ -172,8 +198,6 @@ namespace NineToShineApi.Controllers
                 .ToHashSet();
 
             var createdCount = 0;
-
-            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
 
             foreach (var month in targetMonths)
             {
@@ -193,17 +217,7 @@ namespace NineToShineApi.Controllers
             if (createdCount > 0)
                 await _db.SaveChangesAsync(ct);
 
-            await transaction.CommitAsync(ct);
-
-            var seasonDuties = _db.OrganizerDuties
-                .AsNoTracking()
-                .Include(x => x.User)
-                .Include(x => x.Season)
-                .Where(x => x.SeasonId == body.SeasonId)
-                .OrderBy(x => x.DutyDate)
-                .ThenBy(x => x.Id);
-
-            var duties = await BuildOrganizerDutyDtosAsync(seasonDuties, ct);
+            var duties = await BuildOrganizerDutyDtosAsync(SeasonDuties(body.SeasonId), ct);
 
             return Ok(new GenerateOrganizerDutiesResponse(
                 createdCount,
@@ -433,7 +447,7 @@ namespace NineToShineApi.Controllers
 
             var rotationBySeason = rotationMembers
                 .GroupBy(x => x.SeasonId)
-                .ToDictionary(x => x.Key, x => x.OrderBy(m => m.SortOrder).ToList());
+                .ToDictionary(x => x.Key, x => x.Select(m => m.User).ToArray());
 
             var activeIndexBySeason = new Dictionary<long, int>();
             var result = new List<OrganizerDutyDto>();
@@ -441,48 +455,13 @@ namespace NineToShineApi.Controllers
             foreach (var duty in duties)
             {
                 rotationBySeason.TryGetValue(duty.SeasonId, out var rotation);
-                rotation ??= new List<OrganizerRotationMember>();
-
-                long? userId = null;
-                string? userDisplayName = null;
+                var activeIndex = activeIndexBySeason.GetValueOrDefault(duty.SeasonId);
+                var user = EffectiveOrganizer(duty, rotation ?? Array.Empty<User>(), activeIndex);
 
                 if (!duty.IsSkipped)
-                {
-                    if (rotation.Count > 0)
-                    {
-                        var activeIndex = activeIndexBySeason.GetValueOrDefault(duty.SeasonId);
+                    activeIndexBySeason[duty.SeasonId] = activeIndex + 1;
 
-                        if (duty.IsManualOverride)
-                        {
-                            userId = duty.UserId;
-                            userDisplayName = duty.User.DisplayName;
-                        }
-                        else
-                        {
-                            var member = rotation[activeIndex % rotation.Count];
-                            userId = member.UserId;
-                            userDisplayName = member.User.DisplayName;
-                        }
-
-                        activeIndexBySeason[duty.SeasonId] = activeIndex + 1;
-                    }
-                    else
-                    {
-                        userId = duty.UserId;
-                        userDisplayName = duty.User.DisplayName;
-                    }
-                }
-
-                result.Add(new OrganizerDutyDto(
-                    duty.Id,
-                    duty.DutyDate,
-                    userId,
-                    userDisplayName,
-                    duty.SeasonId,
-                    duty.Season.SeasonNumber,
-                    duty.IsSkipped,
-                    duty.IsManualOverride
-                ));
+                result.Add(ToDutyDto(duty, user));
             }
 
             return result;
@@ -550,6 +529,12 @@ namespace NineToShineApi.Controllers
         [Range(1, 36)]
         [Display(Name = "month_count")]
         public int MonthCount { get; set; }
+
+        public string? DraftVersion { get; set; }
+
+        public List<string>? SkippedMonths { get; set; }
+
+        public List<OrganizerAssignmentOverride?>? Overrides { get; set; }
     }
 
     public record GenerateOrganizerDutiesResponse(
