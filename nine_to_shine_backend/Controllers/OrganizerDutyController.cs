@@ -153,12 +153,13 @@ namespace NineToShineApi.Controllers
                 await transaction.CommitAsync(ct);
                 return result;
             }
-            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.SerializationFailure)
+            catch (Exception e) when (e.GetBaseException() is PostgresException
+                { SqlState: PostgresErrorCodes.SerializationFailure })
             {
                 return DraftConflict();
             }
             catch (DbUpdateException e) when (e.InnerException is PostgresException
-                { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.ForeignKeyViolation })
+                { SqlState: PostgresErrorCodes.ForeignKeyViolation })
             {
                 return DraftConflict();
             }

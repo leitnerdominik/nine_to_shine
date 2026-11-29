@@ -1,8 +1,12 @@
 using System.Net;
 using System.Net.Http.Json;
 using FluentAssertions;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using NineToShineApi.Controllers;
+using NineToShineApi.Data;
 using NineToShineApi.Models;
 using NineToShineApi.Tests.Support;
 
@@ -130,14 +134,54 @@ public sealed class OrganizerScheduleTests(PostgresFixture postgres) : Integrati
         var request = Request(season, 4);
         request.DraftVersion = (await Preview(request)).Version;
 
-        var responses = await Task.WhenAll(
-            Client.PostAsJsonAsync(GeneratePath, request),
-            Client.PostAsJsonAsync(GeneratePath, request));
+        var saveBarrier = new ConcurrentSaveBarrier();
+        using var factory = Factory.WithWebHostBuilder(builder => builder.ConfigureTestServices(services =>
+            services.AddDbContext<AppDbContext>(options => options.AddInterceptors(saveBarrier))));
+        using var client = factory.CreateClient();
+        client.DefaultRequestHeaders.Add(TestAuthHandler.UserIdHeader, "test-user");
+
+        Task<HttpResponseMessage>[] confirmations =
+        [
+            client.PostAsJsonAsync(GeneratePath, request),
+            client.PostAsJsonAsync(GeneratePath, request)
+        ];
+        await Task.WhenAny(confirmations);
+        saveBarrier.ReleaseSecondSave();
+        var responses = await Task.WhenAll(confirmations);
 
         responses.Select(response => response.StatusCode).Should().BeEquivalentTo(new[] { HttpStatusCode.OK, HttpStatusCode.Conflict });
         var months = await WithDbContextAsync(db => db.OrganizerDuties.OrderBy(d => d.DutyDate)
             .Select(d => d.DutyDate.Month).ToListAsync());
         months.Should().Equal(1, 2, 3, 4);
+    }
+
+    private sealed class ConcurrentSaveBarrier : SaveChangesInterceptor
+    {
+        private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
+        private readonly TaskCompletionSource _bothSaving = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource _firstCompleted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int _saveCount;
+
+        public void ReleaseSecondSave() => _firstCompleted.SetResult();
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref _saveCount) == 1)
+            {
+                await _bothSaving.Task.WaitAsync(Timeout, cancellationToken);
+            }
+            else
+            {
+                // Both drafts have been validated. Wait for the winner to commit before the second write.
+                _bothSaving.SetResult();
+                await _firstCompleted.Task.WaitAsync(Timeout, cancellationToken);
+            }
+
+            return result;
+        }
     }
 
     [Fact]
